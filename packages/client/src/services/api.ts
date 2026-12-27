@@ -256,14 +256,17 @@ export async function validateUsersCSV(
 
 /**
  * Upload users from CSV file
+ * @param file - The CSV file to upload
+ * @param existingUserAction - How to handle existing users: "update" or "skip"
  */
 export async function uploadUsersCSV(
 	file: File,
+	existingUserAction: "update" | "skip" = "update",
 ): Promise<ApiResult<CSVImportResult>> {
 	const formData = new FormData();
 	formData.append("file", file);
 
-	const url = `${API_BASE_URL}${API_PREFIX}/admin/users/upload`;
+	const url = `${API_BASE_URL}${API_PREFIX}/admin/users/upload?existingUserAction=${existingUserAction}`;
 
 	// Build headers with auth token (don't set Content-Type for FormData)
 	const requestHeaders = new Headers();
