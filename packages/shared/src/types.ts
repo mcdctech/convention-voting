@@ -321,6 +321,7 @@ export interface PoolCSVRow {
 export interface CSVImportResult {
 	success: number;
 	failed: number;
+	skipped: number;
 	errors: Array<{ row: number; voterId: string; error: string }>;
 	warnings?: Array<{ voterId: string; warning: string }>;
 }
@@ -355,7 +356,12 @@ export interface CSVValidationResult {
 	warnings: Array<{ voterId: string; warning: string }>;
 	newUsers: number;
 	existingUsers: number;
+	existingVoterIds: string[];
 	invalidPoolKeys: string[];
+	duplicateVoterIds: Array<{
+		voterId: string;
+		rows: number[];
+	}>;
 }
 
 /**

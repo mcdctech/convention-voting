@@ -571,12 +571,16 @@ export async function validateUsersCSV(
 				warnings: [],
 				newUsers: 0,
 				existingUsers: 0,
+				existingVoterIds: [],
 				invalidPoolKeys: [],
+				duplicateVoterIds: [],
 			};
 
 			// Validate all records
 			const allVoterIds: string[] = [];
 			const allPoolKeys = new Set<string>();
+			// Track voter_id occurrences for duplicate detection: voterId -> row numbers
+			const voterIdOccurrences = new Map<string, number[]>();
 
 			for (let i = 0; i < records.length; i += COUNTER_INCREMENT) {
 				const { [i]: record } = records;
@@ -679,9 +683,13 @@ export async function validateUsersCSV(
 						}
 					}
 
-					// Valid row
+					// Valid row - track voter_id occurrence for duplicate detection
 					result.validRows += COUNTER_INCREMENT;
 					allVoterIds.push(voterIdValue);
+					const existingOccurrences =
+						voterIdOccurrences.get(voterIdValue) ?? [];
+					existingOccurrences.push(rowNumber);
+					voterIdOccurrences.set(voterIdValue, existingOccurrences);
 				} catch (unknownError: unknown) {
 					result.invalidRows += COUNTER_INCREMENT;
 					const { message: errorMessage } =
@@ -700,19 +708,39 @@ export async function validateUsersCSV(
 				}
 			}
 
+			// Detect duplicate voter IDs within the CSV (always an error - blocks import)
+			for (const [voterId, rows] of voterIdOccurrences) {
+				if (rows.length > COUNTER_INCREMENT) {
+					// Record the duplicate for display
+					result.duplicateVoterIds.push({ voterId, rows });
+					// Mark ALL occurrences as errors - user must fix CSV and choose which to keep
+					for (const row of rows) {
+						result.errors.push({
+							row,
+							voterId,
+							error: `Duplicate voter_id appears on rows: ${rows.join(", ")}`,
+						});
+						result.invalidRows += COUNTER_INCREMENT;
+						result.validRows -= COUNTER_INCREMENT;
+					}
+				}
+			}
+
 			// Query database for existing voter IDs
 			if (allVoterIds.length > EMPTY_ARRAY_LENGTH) {
 				try {
 					const existingUsersResult = await db.query<{ voter_id: string }>(
-						"SELECT voter_id FROM users WHERE voter_id = ANY($1)",
-						[allVoterIds],
+						"SELECT voter_id FROM users WHERE voter_id = ANY(:voterIds)",
+						{ voterIds: allVoterIds },
 					);
-					const existingVoterIds = new Set(
+					const existingVoterIdsSet = new Set(
 						existingUsersResult.rows.map((row) => row.voter_id),
 					);
+					// Populate the list of existing voter IDs for user display
+					result.existingVoterIds = Array.from(existingVoterIdsSet);
 					// eslint-disable-next-line @typescript-eslint/prefer-destructuring -- Set.size is a property, not destructurable
-					result.existingUsers = existingVoterIds.size;
-					result.newUsers = allVoterIds.length - existingVoterIds.size;
+					result.existingUsers = existingVoterIdsSet.size;
+					result.newUsers = allVoterIds.length - existingVoterIdsSet.size;
 				} catch (error) {
 					logger.error({ error }, "Failed to query existing users");
 					// Continue with validation even if this fails
@@ -724,8 +752,8 @@ export async function validateUsersCSV(
 				try {
 					const poolKeysArray = Array.from(allPoolKeys);
 					const existingPoolsResult = await db.query<{ pool_key: string }>(
-						"SELECT pool_key FROM pools WHERE pool_key = ANY($1)",
-						[poolKeysArray],
+						"SELECT pool_key FROM pools WHERE pool_key = ANY(:poolKeys)",
+						{ poolKeys: poolKeysArray },
 					);
 					const existingPoolKeys = new Set(
 						existingPoolsResult.rows.map((row) => row.pool_key),
@@ -758,18 +786,26 @@ export async function validateUsersCSV(
 }
 
 /**
+ * Existing user action options for CSV import
+ */
+export type ExistingUserAction = "update" | "skip";
+
+/**
  * Parse and import users from CSV buffer
  * Uses batch operations for improved performance
  * @param csvBuffer - The CSV file content as a Buffer
+ * @param existingUserAction - How to handle existing users: "update" or "skip"
  * @param onProgress - Optional callback for progress updates (used by SSE endpoint)
  */
 export async function importUsersFromCSV(
 	csvBuffer: Buffer,
+	existingUserAction: ExistingUserAction = "update",
 	onProgress?: ProgressCallback,
 ): Promise<CSVImportResult> {
 	const result: CSVImportResult = {
 		success: 0,
 		failed: 0,
+		skipped: 0,
 		errors: [],
 		warnings: [],
 	};
@@ -868,8 +904,44 @@ export async function importUsersFromCSV(
 				`Validated ${records.length} rows`,
 			);
 
-			// Phase 2: Batch upsert all valid users
-			const { validatedUsers } = validationResult;
+			// Phase 2: Filter out existing users if action is "skip"
+			let { validatedUsers } = validationResult;
+			let skippedCount = 0;
+
+			if (
+				existingUserAction === "skip" &&
+				validatedUsers.length > EMPTY_ARRAY_LENGTH
+			) {
+				try {
+					const voterIdsToCheck = validatedUsers.map((u) => u.data.voterId);
+					const existingUsersResult = await db.query<{ voter_id: string }>(
+						"SELECT voter_id FROM users WHERE voter_id = ANY(:voterIds)",
+						{ voterIds: voterIdsToCheck },
+					);
+					const existingVoterIds = new Set(
+						existingUsersResult.rows.map((row) => row.voter_id),
+					);
+
+					// Filter out existing users
+					const { length: originalCount } = validatedUsers;
+					validatedUsers = validatedUsers.filter(
+						(u) => !existingVoterIds.has(u.data.voterId),
+					);
+					skippedCount = originalCount - validatedUsers.length;
+
+					if (skippedCount > EMPTY_ARRAY_LENGTH) {
+						logger.info(
+							{ skippedCount, existingCount: existingVoterIds.size },
+							"Skipped existing users during import",
+						);
+					}
+				} catch (error) {
+					logger.error({ error }, "Failed to query existing users for skip");
+					// Continue with import - worst case, upsert handles conflicts
+				}
+			}
+
+			// Phase 3: Batch upsert valid users (or insert-only if skipping)
 			const { length: validCount } = validatedUsers;
 			emitProgress(
 				"importing",
@@ -881,14 +953,17 @@ export async function importUsersFromCSV(
 			const batchResult = await processBatchUpsert(validatedUsers);
 			result.success += batchResult.success;
 			result.failed += batchResult.failed;
+			result.skipped = skippedCount;
 			result.errors.push(...batchResult.errors);
 			result.warnings?.push(...batchResult.warnings);
 
+			const skippedMsg =
+				skippedCount > EMPTY_ARRAY_LENGTH ? `, ${skippedCount} skipped` : "";
 			emitProgress(
 				"complete",
 				result.success,
 				validCount,
-				`Import complete: ${result.success} succeeded, ${result.failed} failed`,
+				`Import complete: ${result.success} succeeded, ${result.failed} failed${skippedMsg}`,
 			);
 
 			resolve(result);
@@ -907,6 +982,7 @@ export async function importPoolsFromCSV(
 	const result: CSVImportResult = {
 		success: 0,
 		failed: 0,
+		skipped: 0,
 		errors: [],
 	};
 

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, nextTick } from "vue";
+import { ref, nextTick, computed } from "vue";
 import { useRouter } from "vue-router";
 import { validateUsersCSV, uploadUsersCSV } from "../../services/api";
 import type { CSVValidationResult } from "@mcdc-convention-voting/shared";
@@ -24,9 +24,32 @@ const validationResult = ref<CSVValidationResult | null>(null);
 const uploadResult = ref<{
 	success: number;
 	failed: number;
+	skipped: number;
 	errors: Array<{ row: number; voterId: string; error: string }>;
 	warnings?: Array<{ voterId: string; warning: string }>;
 } | null>(null);
+
+// How to handle existing users: "update" or "skip"
+const existingUserAction = ref<"update" | "skip">("update");
+
+// Can import only if valid rows > 0 AND no duplicates
+const canImport = computed(
+	() =>
+		validationResult.value !== null &&
+		validationResult.value.validRows > NO_ITEMS &&
+		validationResult.value.duplicateVoterIds.length === NO_ITEMS,
+);
+
+// Count of users that will be imported based on action choice
+const importCount = computed(() => {
+	if (validationResult.value === null) {
+		return NO_ITEMS;
+	}
+	if (existingUserAction.value === "skip") {
+		return validationResult.value.newUsers;
+	}
+	return validationResult.value.validRows;
+});
 
 // Status message during validation/upload
 const statusMessage = ref<string>("");
@@ -95,7 +118,10 @@ async function handleConfirmImport(): Promise<void> {
 	statusMessage.value = "Importing users from CSV...";
 
 	try {
-		const response = await uploadUsersCSV(selectedFile.value);
+		const response = await uploadUsersCSV(
+			selectedFile.value,
+			existingUserAction.value,
+		);
 		if (response.data !== undefined) {
 			const { data } = response;
 			uploadResult.value = data;
@@ -113,6 +139,7 @@ async function handleConfirmImport(): Promise<void> {
 function startOver(): void {
 	selectedFile.value = null;
 	validationResult.value = null;
+	existingUserAction.value = "update";
 	uploadResult.value = null;
 	error.value = null;
 	statusMessage.value = "";
@@ -294,10 +321,89 @@ function goToUsers(): void {
 					<div class="breakdown-item">
 						<strong>New users:</strong> {{ validationResult.newUsers }}
 					</div>
-					<div class="breakdown-item">
-						<strong>Existing users (will update):</strong>
+					<div
+						v-if="validationResult.existingUsers > NO_ITEMS"
+						class="breakdown-item"
+					>
+						<strong>Existing users:</strong>
 						{{ validationResult.existingUsers }}
+						<span class="action-indicator">
+							({{
+								existingUserAction === "update" ? "will update" : "will skip"
+							}})
+						</span>
 					</div>
+				</div>
+			</div>
+
+			<!-- Duplicate Voter IDs Section - BLOCKS IMPORT -->
+			<div
+				v-if="validationResult.duplicateVoterIds.length > NO_ITEMS"
+				class="validation-duplicates"
+			>
+				<h4>Import Blocked: Duplicate Voter IDs Found</h4>
+				<p class="duplicate-description">
+					<strong>Action required:</strong> The following voter IDs appear
+					multiple times in your CSV file. Edit your CSV to remove duplicates,
+					then upload again.
+				</p>
+				<table class="duplicate-table">
+					<thead>
+						<tr>
+							<th>Voter ID</th>
+							<th>Duplicate Rows</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr
+							v-for="dup in validationResult.duplicateVoterIds"
+							:key="dup.voterId"
+						>
+							<td>
+								<code>{{ dup.voterId }}</code>
+							</td>
+							<td>Rows {{ dup.rows.join(", ") }}</td>
+						</tr>
+					</tbody>
+				</table>
+				<p class="duplicate-help">
+					<strong>How to fix:</strong> Open your CSV file, find the duplicate
+					rows listed above, and remove or correct the duplicates so each
+					voter_id appears only once.
+				</p>
+			</div>
+
+			<!-- Existing Users Section with Choice -->
+			<div
+				v-if="validationResult.existingVoterIds.length > NO_ITEMS"
+				class="existing-users-section"
+			>
+				<h4>⚠️ Existing Users Found ({{ validationResult.existingUsers }})</h4>
+				<p class="existing-description">
+					The following voter IDs already exist in the database:
+				</p>
+				<div class="existing-voter-list">
+					{{ validationResult.existingVoterIds.join(", ") }}
+				</div>
+
+				<div class="existing-user-choice">
+					<p class="choice-label">
+						How would you like to handle existing users?
+					</p>
+					<label class="choice-option">
+						<input v-model="existingUserAction" type="radio" value="update" />
+						<span class="choice-text">
+							<strong>Update existing users</strong> - Apply CSV data (including
+							pool assignments) to existing users
+						</span>
+					</label>
+					<label class="choice-option">
+						<input v-model="existingUserAction" type="radio" value="skip" />
+						<span class="choice-text">
+							<strong>Skip existing users</strong> - Only import new users,
+							leave existing users unchanged
+						</span>
+					</label>
 				</div>
 			</div>
 
@@ -377,21 +483,27 @@ function goToUsers(): void {
 				<div v-else>
 					<button
 						class="btn btn-primary btn-large"
-						:disabled="uploading"
+						:disabled="uploading || !canImport"
 						@click="handleConfirmImport"
 					>
 						{{
 							uploading
 								? "Importing..."
-								: `Confirm Import (${validationResult.validRows} users)`
+								: `Confirm Import (${importCount} users)`
 						}}
 					</button>
-					<p class="confirm-note">
-						This will import {{ validationResult.validRows }} valid user(s) into
-						the database.
-						<span v-if="validationResult.existingUsers > NO_ERRORS">
+					<p
+						v-if="validationResult.duplicateVoterIds.length > NO_ITEMS"
+						class="import-blocked-note"
+					>
+						Import is blocked until duplicate voter IDs are resolved. Edit your
+						CSV and upload again.
+					</p>
+					<p v-else class="confirm-note">
+						This will import {{ importCount }} user(s) into the database.
+						<span v-if="validationResult.existingUsers > NO_ITEMS">
 							{{ validationResult.existingUsers }} existing user(s) will be
-							updated.
+							{{ existingUserAction === "update" ? "updated" : "skipped" }}.
 						</span>
 					</p>
 				</div>
@@ -402,8 +514,11 @@ function goToUsers(): void {
 			<h3>Upload Results</h3>
 			<div class="result-summary">
 				<div class="result-success">
-					<strong>Successfully Created:</strong> {{ uploadResult.success }}
+					<strong>Successfully Imported:</strong> {{ uploadResult.success }}
 					users
+				</div>
+				<div v-if="uploadResult.skipped > NO_ITEMS" class="result-skipped">
+					<strong>Skipped (existing):</strong> {{ uploadResult.skipped }} users
 				</div>
 				<div v-if="uploadResult.failed > NO_ERRORS" class="result-failed">
 					<strong>Failed:</strong> {{ uploadResult.failed }} users
@@ -819,6 +934,118 @@ h2 {
 	color: #e65100;
 }
 
+/* Duplicate Voter IDs Section */
+.validation-duplicates {
+	margin-bottom: 2rem;
+	padding: 1rem;
+	background: #ffebee;
+	border-left: 4px solid #f44336;
+	border-radius: 4px;
+}
+
+.validation-duplicates h4 {
+	margin-top: 0;
+	color: #c62828;
+}
+
+.duplicate-description {
+	font-size: 0.875rem;
+	color: #5d4037;
+	margin: 0.5rem 0 1rem 0;
+}
+
+.duplicate-table {
+	width: 100%;
+	border-collapse: collapse;
+}
+
+.duplicate-table th,
+.duplicate-table td {
+	padding: 0.5rem;
+	text-align: left;
+	border-bottom: 1px solid #ffcdd2;
+}
+
+.duplicate-table th {
+	background-color: #ffcdd2;
+	font-weight: 600;
+	color: #c62828;
+}
+
+/* Existing Users Section */
+.existing-users-section {
+	margin-bottom: 2rem;
+	padding: 1rem;
+	background: #fff3e0;
+	border-left: 4px solid #ff9800;
+	border-radius: 4px;
+}
+
+.existing-users-section h4 {
+	margin-top: 0;
+	color: #e65100;
+}
+
+.existing-description {
+	font-size: 0.875rem;
+	color: #5d4037;
+	margin: 0.5rem 0;
+}
+
+.existing-voter-list {
+	background: #ffe0b2;
+	padding: 0.75rem;
+	border-radius: 4px;
+	font-family: monospace;
+	font-size: 0.875rem;
+	color: #e65100;
+	margin: 0.5rem 0 1rem 0;
+	max-height: 100px;
+	overflow-y: auto;
+}
+
+.existing-user-choice {
+	margin-top: 1rem;
+	padding-top: 1rem;
+	border-top: 1px solid #ffe0b2;
+}
+
+.choice-label {
+	font-weight: 500;
+	color: #5d4037;
+	margin-bottom: 0.75rem;
+}
+
+.choice-option {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.5rem;
+	margin-bottom: 0.75rem;
+	cursor: pointer;
+}
+
+.choice-option input[type="radio"] {
+	margin-top: 0.25rem;
+}
+
+.choice-text {
+	font-size: 0.9rem;
+	color: #5d4037;
+}
+
+.action-indicator {
+	font-size: 0.875rem;
+	color: #666;
+	font-style: italic;
+}
+
+/* Result skipped styling */
+.result-skipped {
+	color: #f57c00;
+	font-size: 1.125rem;
+	margin-bottom: 0.5rem;
+}
+
 .validation-errors {
 	margin-bottom: 2rem;
 	padding: 1rem;
@@ -872,6 +1099,26 @@ h2 {
 	background: #fff3e0;
 	border-radius: 4px;
 	color: #e65100;
+	font-weight: 500;
+}
+
+.duplicate-help {
+	margin-top: 1rem;
+	padding: 0.75rem;
+	background: #fff;
+	border: 1px solid #ffcdd2;
+	border-radius: 4px;
+	color: #5d4037;
+	font-size: 0.875rem;
+}
+
+.import-blocked-note {
+	margin-top: 1rem;
+	padding: 0.75rem 1rem;
+	background: #ffebee;
+	border: 1px solid #ef9a9a;
+	border-radius: 4px;
+	color: #c62828;
 	font-weight: 500;
 }
 </style>

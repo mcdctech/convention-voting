@@ -278,6 +278,8 @@ adminRouter.post(
 /**
  * POST /api/admin/users/upload
  * Upload CSV file to bulk create users
+ * Query params:
+ *   existingUserAction: "update" | "skip" - How to handle existing users (default: "update")
  */
 adminRouter.post(
 	"/users/upload",
@@ -292,7 +294,14 @@ adminRouter.post(
 				return;
 			}
 
-			const result = await importUsersFromCSV(req.file.buffer);
+			// Get existing user action from query params (default to "update")
+			const existingUserAction =
+				req.query.existingUserAction === "skip" ? "skip" : "update";
+
+			const result = await importUsersFromCSV(
+				req.file.buffer,
+				existingUserAction,
+			);
 
 			res.json({
 				success: true,
