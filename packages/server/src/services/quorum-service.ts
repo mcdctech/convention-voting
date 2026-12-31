@@ -75,7 +75,7 @@ export async function getQuorumReport(
 	const totalEligibleVoters = isSnapshotted
 		? snapshot
 		: await (async (): Promise<number> => {
-				// Count only actual voters (exclude admin/watcher/meeting_admin)
+				// Count only actual voters (exclude admin/watcher/meeting_admin/disabled)
 				const eligibleResult = await db.query<{ count: string }>(
 					`SELECT COUNT(DISTINCT up.user_id) as count
 					 FROM user_pools up
@@ -83,7 +83,8 @@ export async function getQuorumReport(
 					 WHERE up.pool_id = :poolId
 					   AND u.is_admin = FALSE
 					   AND u.is_watcher = FALSE
-					   AND u.is_meeting_admin = FALSE`,
+					   AND u.is_meeting_admin = FALSE
+					   AND u.is_disabled = FALSE`,
 					{ poolId: meeting.quorum_voting_pool_id },
 				);
 				return parseInt(eligibleResult.rows[FIRST_ROW].count, DECIMAL_RADIX);
@@ -190,7 +191,7 @@ export async function callQuorum(
 	} = meetingResult;
 
 	// Get current eligible voter count from the pool
-	// Count only actual voters (exclude admin/watcher/meeting_admin)
+	// Count only actual voters (exclude admin/watcher/meeting_admin/disabled)
 	const eligibleResult = await db.query<{ count: string }>(
 		`SELECT COUNT(DISTINCT up.user_id) as count
 		 FROM user_pools up
@@ -198,7 +199,8 @@ export async function callQuorum(
 		 WHERE up.pool_id = :poolId
 		   AND u.is_admin = FALSE
 		   AND u.is_watcher = FALSE
-		   AND u.is_meeting_admin = FALSE`,
+		   AND u.is_meeting_admin = FALSE
+		   AND u.is_disabled = FALSE`,
 		{ poolId },
 	);
 	const eligibleSnapshot = parseInt(
