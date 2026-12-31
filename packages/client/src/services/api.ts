@@ -16,6 +16,7 @@ import type {
 	CSVValidationResult,
 	CurrentMeetingInfo,
 	DocumentCategory,
+	FullQuorumReport,
 	GeneratePasswordsRequest,
 	JoinableMeeting,
 	LinkableDocument,
@@ -1226,6 +1227,17 @@ export async function getQuorumVoters(
 ): Promise<ApiResult<QuorumActiveVoter[]>> {
 	return await apiRequest<ApiResult<QuorumActiveVoter[]>>(
 		`${API_PREFIX}/admin/meetings/${meetingId}/quorum/voters`,
+	);
+}
+
+/**
+ * Get full quorum report with voter details for downloadable report
+ */
+export async function getFullQuorumReport(
+	meetingId: number,
+): Promise<ApiResult<FullQuorumReport>> {
+	return await apiRequest<ApiResult<FullQuorumReport>>(
+		`${API_PREFIX}/admin/meetings/${meetingId}/quorum-report`,
 	);
 }
 

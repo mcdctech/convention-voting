@@ -70,6 +70,10 @@ function viewQuorum(meetingId: number): void {
 	void router.push(`/admin/meetings/${meetingId}/quorum`);
 }
 
+function viewQuorumReport(meetingId: number): void {
+	void router.push(`/admin/meetings/${meetingId}/quorum-report`);
+}
+
 function requestDelete(meetingId: number): void {
 	meetingToDelete.value = meetingId;
 	showDeleteModal.value = true;
@@ -212,29 +216,48 @@ watch(filteredMeetings, () => {
 								</td>
 								<td>{{ formatDate(meeting.startDate) }}</td>
 								<td>{{ formatDate(meeting.endDate) }}</td>
-								<td>{{ meeting.quorumVotingPoolName }}</td>
-								<td class="actions-cell">
-									<button
-										class="btn btn-small"
-										@click="viewMotions(meeting.id)"
-									>
-										Motions
-									</button>
-									<button class="btn btn-small" @click="viewQuorum(meeting.id)">
-										Quorum
-									</button>
-									<button
-										class="btn btn-small"
-										@click="editMeeting(meeting.id)"
-									>
-										Edit
-									</button>
-									<button
-										class="btn btn-small btn-danger"
-										@click="requestDelete(meeting.id)"
-									>
-										Delete
-									</button>
+								<td>
+									<div class="quorum-pool-content">
+										<div class="pool-name">
+											{{ meeting.quorumVotingPoolName }}
+										</div>
+										<button
+											class="btn btn-small btn-success"
+											@click="viewQuorumReport(meeting.id)"
+										>
+											Quorum Report
+										</button>
+									</div>
+								</td>
+								<td>
+									<div class="actions-content">
+										<div class="actions-row">
+											<button
+												class="btn btn-small"
+												@click="viewMotions(meeting.id)"
+											>
+												Motions
+											</button>
+											<button
+												class="btn btn-small"
+												@click="viewQuorum(meeting.id)"
+											>
+												Quorum
+											</button>
+											<button
+												class="btn btn-small"
+												@click="editMeeting(meeting.id)"
+											>
+												Edit
+											</button>
+										</div>
+										<button
+											class="btn btn-small btn-danger"
+											@click="requestDelete(meeting.id)"
+										>
+											Delete
+										</button>
+									</div>
 								</td>
 							</tr>
 						</tbody>
@@ -410,18 +433,43 @@ watch(filteredMeetings, () => {
 	color: #2c3e50;
 }
 
-.description {
-	max-width: 250px;
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
+.quorum-pool-content {
+	display: flex;
+	flex-direction: column;
+	height: 100%;
 }
 
-.actions-cell {
+.quorum-pool-content .pool-name {
+	font-weight: 500;
+	flex: 1;
+}
+
+.quorum-pool-content .btn {
+	align-self: flex-start;
+	margin-top: 12px;
+}
+
+.description {
+	max-width: 250px;
+	word-wrap: break-word;
+	white-space: normal;
+}
+
+.actions-content {
+	display: flex;
+	flex-direction: column;
+	gap: 0.5rem;
+	height: 100%;
+}
+
+.actions-content .actions-row {
 	display: flex;
 	gap: 0.5rem;
 	flex-wrap: wrap;
-	align-items: center;
+}
+
+.actions-content .btn-danger {
+	align-self: flex-start;
 }
 
 .btn {
@@ -457,6 +505,15 @@ watch(filteredMeetings, () => {
 .btn-small {
 	padding: 0.25rem 0.75rem;
 	font-size: 0.8125rem;
+}
+
+.btn-success {
+	background-color: #28a745;
+	color: white;
+}
+
+.btn-success:hover {
+	background-color: #218838;
 }
 
 .btn-danger {
