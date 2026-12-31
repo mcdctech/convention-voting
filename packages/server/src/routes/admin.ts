@@ -97,6 +97,7 @@ import {
 	getQuorumReport,
 	callQuorum,
 	getActiveVotersForQuorum,
+	getFullQuorumReport,
 } from "../services/quorum-service.js";
 import {
 	uploadMeetingDocument,
@@ -2408,6 +2409,35 @@ adminRouter.get(
 			res
 				.status(HTTP_STATUS.SERVER_ERROR.INTERNAL_SERVER_ERROR)
 				.json({ error: `Failed to get active voters: ${message}` });
+		}
+	},
+);
+
+/**
+ * GET /api/admin/meetings/:id/quorum-report
+ * Get full quorum report with voter details for downloadable report
+ */
+adminRouter.get(
+	"/meetings/:id/quorum-report",
+	requireMeetingAdmin("id"),
+	async (req: Request, res: Response) => {
+		try {
+			const meetingId = parseInt(req.params.id, DECIMAL_RADIX);
+			const report = await getFullQuorumReport(meetingId);
+
+			if (report === null) {
+				res
+					.status(HTTP_STATUS.CLIENT_ERROR.NOT_FOUND)
+					.json({ error: "Meeting not found" });
+				return;
+			}
+
+			res.json({ success: true, data: report });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "Unknown error";
+			res
+				.status(HTTP_STATUS.SERVER_ERROR.INTERNAL_SERVER_ERROR)
+				.json({ error: `Failed to get quorum report: ${message}` });
 		}
 	},
 );

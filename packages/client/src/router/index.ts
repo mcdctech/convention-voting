@@ -23,6 +23,7 @@ import MeetingList from "../views/admin/MeetingList.vue";
 import MeetingCreate from "../views/admin/MeetingCreate.vue";
 import MeetingEdit from "../views/admin/MeetingEdit.vue";
 import MeetingQuorum from "../views/admin/MeetingQuorum.vue";
+import QuorumReportPage from "../views/admin/QuorumReportPage.vue";
 import MeetingAdminSelection from "../views/admin/MeetingAdminSelection.vue";
 import MotionList from "../views/admin/MotionList.vue";
 import MotionCreate from "../views/admin/MotionCreate.vue";
@@ -185,6 +186,12 @@ export const router = createRouter({
 					path: "meetings/:id/quorum",
 					name: "MeetingQuorum",
 					component: MeetingQuorum,
+					props: true,
+				},
+				{
+					path: "meetings/:id/quorum-report",
+					name: "QuorumReportPage",
+					component: QuorumReportPage,
 					props: true,
 				},
 				{

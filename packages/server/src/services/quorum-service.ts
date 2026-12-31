@@ -9,6 +9,8 @@ import { db } from "../database/db.js";
 import type {
 	QuorumReport,
 	QuorumActiveVoter,
+	FullQuorumReport,
+	QuorumVoterDetail,
 } from "@mcdc-convention-voting/shared";
 
 // Array index constants
@@ -273,4 +275,175 @@ export async function getActiveVotersForQuorum(
 		lastName: row.last_name,
 		lastActivity: row.quorum_counted_at,
 	}));
+}
+
+/**
+ * Get full quorum report with voter details for downloadable report
+ *
+ * Returns:
+ * - Basic quorum status info
+ * - List of voters counted for quorum (joined before quorum called)
+ * - List of voters who joined after quorum was called
+ * - Summary counts
+ */
+export async function getFullQuorumReport(
+	meetingId: number,
+): Promise<FullQuorumReport | null> {
+	// Get meeting details with pool info
+	const meetingResult = await db.query<{
+		id: number;
+		name: string;
+		quorum_voting_pool_id: number;
+		quorum_called_at: Date | null;
+		quorum_percentage: string;
+		quorum_eligible_snapshot: number | null;
+		pool_name: string;
+	}>(
+		`SELECT m.id, m.name,
+		        m.quorum_voting_pool_id, m.quorum_called_at,
+		        m.quorum_percentage, m.quorum_eligible_snapshot,
+		        p.pool_name
+		 FROM meetings m
+		 INNER JOIN pools p ON m.quorum_voting_pool_id = p.id
+		 WHERE m.id = :meetingId`,
+		{ meetingId },
+	);
+
+	if (meetingResult.rows.length === EMPTY_ARRAY_LENGTH) {
+		return null;
+	}
+
+	const {
+		rows: [meeting],
+	} = meetingResult;
+
+	// Parse quorum percentage
+	const quorumPercentage = parseFloat(meeting.quorum_percentage);
+
+	// Determine total eligible voters
+	const { quorum_eligible_snapshot: snapshot } = meeting;
+	const isSnapshotted = snapshot !== null;
+
+	const totalEligibleVoters = isSnapshotted
+		? snapshot
+		: await (async (): Promise<number> => {
+				const eligibleResult = await db.query<{ count: string }>(
+					`SELECT COUNT(DISTINCT up.user_id) as count
+					 FROM user_pools up
+					 INNER JOIN users u ON up.user_id = u.id
+					 WHERE up.pool_id = :poolId
+					   AND u.is_admin = FALSE
+					   AND u.is_watcher = FALSE
+					   AND u.is_meeting_admin = FALSE
+					   AND u.is_disabled = FALSE`,
+					{ poolId: meeting.quorum_voting_pool_id },
+				);
+				return parseInt(eligibleResult.rows[FIRST_ROW].count, DECIMAL_RADIX);
+			})();
+
+	// Calculate voters needed for quorum
+	const votersNeededForQuorum = Math.round(
+		(totalEligibleVoters * quorumPercentage) / PERCENTAGE_MULTIPLIER,
+	);
+
+	// Get voters counted for quorum (quorum_counted_at IS NOT NULL)
+	const countedVotersResult = await db.query<{
+		user_id: string;
+		username: string;
+		voter_id: string | null;
+		first_name: string;
+		last_name: string;
+		quorum_counted_at: Date;
+	}>(
+		`SELECT
+		   u.id as user_id,
+		   u.username,
+		   u.voter_id,
+		   u.first_name,
+		   u.last_name,
+		   mp.quorum_counted_at
+		 FROM meeting_participants mp
+		 INNER JOIN users u ON mp.user_id = u.id
+		 WHERE mp.meeting_id = :meetingId
+		   AND mp.role = 'voter'
+		   AND mp.quorum_counted_at IS NOT NULL
+		 ORDER BY mp.quorum_counted_at ASC`,
+		{ meetingId },
+	);
+
+	const votersCountedForQuorum: QuorumVoterDetail[] =
+		countedVotersResult.rows.map((row) => ({
+			userId: row.user_id,
+			username: row.username,
+			voterId: row.voter_id,
+			firstName: row.first_name,
+			lastName: row.last_name,
+			checkedInAt: row.quorum_counted_at,
+		}));
+
+	// Get voters who joined after quorum was called
+	// (joined_at > quorum_called_at AND quorum_counted_at IS NULL)
+	let votersJoinedAfterQuorum: QuorumVoterDetail[] = [];
+
+	if (meeting.quorum_called_at !== null) {
+		const afterQuorumResult = await db.query<{
+			user_id: string;
+			username: string;
+			voter_id: string | null;
+			first_name: string;
+			last_name: string;
+			joined_at: Date;
+		}>(
+			`SELECT
+			   u.id as user_id,
+			   u.username,
+			   u.voter_id,
+			   u.first_name,
+			   u.last_name,
+			   mp.joined_at
+			 FROM meeting_participants mp
+			 INNER JOIN users u ON mp.user_id = u.id
+			 WHERE mp.meeting_id = :meetingId
+			   AND mp.role = 'voter'
+			   AND mp.quorum_counted_at IS NULL
+			   AND mp.joined_at > :quorumCalledAt
+			 ORDER BY mp.joined_at ASC`,
+			{ meetingId, quorumCalledAt: meeting.quorum_called_at },
+		);
+
+		votersJoinedAfterQuorum = afterQuorumResult.rows.map((row) => ({
+			userId: row.user_id,
+			username: row.username,
+			voterId: row.voter_id,
+			firstName: row.first_name,
+			lastName: row.last_name,
+			checkedInAt: row.joined_at,
+		}));
+	}
+
+	// Calculate summary counts
+	const { length: countedForQuorumCount } = votersCountedForQuorum;
+	const { length: joinedAfterQuorumCount } = votersJoinedAfterQuorum;
+	const totalVotersPresent = countedForQuorumCount + joinedAfterQuorumCount;
+
+	// Determine if quorum is achieved
+	const hasQuorum = countedForQuorumCount >= votersNeededForQuorum;
+
+	return {
+		meetingId: meeting.id,
+		meetingName: meeting.name,
+		quorumPoolName: meeting.pool_name,
+		reportGeneratedAt: new Date(),
+		quorumCalledAt: meeting.quorum_called_at,
+		totalEligibleVoters,
+		quorumPercentage,
+		votersNeededForQuorum,
+		hasQuorum,
+		isSnapshotted,
+		votersCountedForQuorum,
+		votersJoinedAfterQuorum,
+		countedForQuorumCount,
+		joinedAfterQuorumCount,
+		totalVotersPresent,
+	};
 }

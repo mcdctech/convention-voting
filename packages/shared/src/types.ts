@@ -1095,6 +1095,50 @@ export interface QuorumActiveVotersResponse {
 }
 
 /**
+ * Voter entry with voter_id for full quorum report
+ */
+export interface QuorumVoterDetail {
+	userId: string;
+	username: string;
+	voterId: string | null;
+	firstName: string;
+	lastName: string;
+	checkedInAt: Date;
+}
+
+/**
+ * Full quorum report with voter lists for downloadable report
+ */
+export interface FullQuorumReport {
+	// Basic report data
+	meetingId: number;
+	meetingName: string;
+	quorumPoolName: string;
+	reportGeneratedAt: Date;
+	// Quorum status
+	quorumCalledAt: Date | null;
+	totalEligibleVoters: number;
+	quorumPercentage: number;
+	votersNeededForQuorum: number;
+	hasQuorum: boolean;
+	isSnapshotted: boolean;
+	// Voter lists
+	votersCountedForQuorum: QuorumVoterDetail[];
+	votersJoinedAfterQuorum: QuorumVoterDetail[];
+	// Summary counts
+	countedForQuorumCount: number;
+	joinedAfterQuorumCount: number;
+	totalVotersPresent: number;
+}
+
+/**
+ * Response for full quorum report endpoint
+ */
+export interface FullQuorumReportResponse {
+	data: FullQuorumReport;
+}
+
+/**
  * Watcher Types
  * These types are used for the watcher role's read-only reports
  */
